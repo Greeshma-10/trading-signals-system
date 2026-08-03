@@ -5,7 +5,7 @@ scraping (which we moved away from after hitting Yahoo's consent-wall
 SSL errors, a known, widespread issue with that approach).
 """
 import logging
-
+import time
 import pandas as pd
 import requests
 
@@ -30,6 +30,7 @@ class PriceClient:
         reasonably-sized ML training set.
         """
         logger.info(f"Fetching {output_size} days of price history for {ticker}")
+        
         response = requests.get(
             f"{BASE_URL}/time_series",
             params={
@@ -39,8 +40,24 @@ class PriceClient:
                 "apikey": self.api_key,
             },
         )
-        response.raise_for_status()
         data = response.json()
+
+        # Twelve Data's free tier is rate-limited (8 req/min). Rather than
+        # crash, back off and retry once — this is what was silently
+        # failing as an unhandled 500 for WMT/DIS earlier.
+        if data.get("code") == 429 or "rate limit" in str(data.get("message", "")).lower():
+            logger.warning(f"Rate limited fetching {ticker}, waiting 60s and retrying once")
+            time.sleep(60)
+            response = requests.get(
+                f"{BASE_URL}/time_series",
+                params={
+                    "symbol": ticker,
+                    "interval": "1day",
+                    "outputsize": output_size,
+                    "apikey": self.api_key,
+                },
+            )
+            data = response.json()
 
         if data.get("status") == "error":
             logger.warning(f"Twelve Data error for {ticker}: {data.get('message')}")
