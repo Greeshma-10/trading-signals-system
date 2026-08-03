@@ -1,0 +1,4 @@
+fastapi==0.115.5
+uvicorn==0.32.1
+boto3==1.35.74
+requests==2.32.3
