@@ -4,8 +4,12 @@ a stable, documented API rather than yfinance's fragile Yahoo Finance
 scraping (which we moved away from after hitting Yahoo's consent-wall
 SSL errors, a known, widespread issue with that approach).
 """
+import json
 import logging
 import time
+from datetime import date
+from pathlib import Path
+
 import pandas as pd
 import requests
 
@@ -15,6 +19,9 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.twelvedata.com"
 
+CACHE_DIR = Path(__file__).parent.parent / "price_cache"
+CACHE_DIR.mkdir(exist_ok=True)
+
 
 class PriceClient:
     def __init__(self) -> None:
@@ -22,15 +29,21 @@ class PriceClient:
 
     def get_history(self, ticker: str, output_size: int = 250) -> pd.DataFrame:
         """
-        Fetches daily OHLCV history for a ticker.
-
-        output_size is the number of most recent daily bars to fetch —
-        250 trading days is roughly one year, enough for both technical
-        indicators (long moving averages need ~200 days) and a
-        reasonably-sized ML training set.
+        Fetches daily OHLCV history, cached per (ticker, day) to avoid
+        hitting Twelve Data's free-tier rate limit — multiple services
+        request the same ticker within one run, and daily bars don't
+        change intraday, so caching is safe and correct, not a hack.
         """
-        logger.info(f"Fetching {output_size} days of price history for {ticker}")
-        
+        cache_file = CACHE_DIR / f"{ticker}_{output_size}_{date.today().isoformat()}.json"
+        if cache_file.exists():
+            logger.info(f"Using cached price history for {ticker}")
+            cached = json.loads(cache_file.read_text())
+            df = pd.DataFrame(cached)
+            df["datetime"] = pd.to_datetime(df["datetime"])
+            return df.set_index("datetime")
+
+        logger.info(f"Fetching {output_size} days of price history for {ticker} (not cached)")
+
         response = requests.get(
             f"{BASE_URL}/time_series",
             params={
@@ -43,8 +56,7 @@ class PriceClient:
         data = response.json()
 
         # Twelve Data's free tier is rate-limited (8 req/min). Rather than
-        # crash, back off and retry once — this is what was silently
-        # failing as an unhandled 500 for WMT/DIS earlier.
+        # crash, back off and retry once.
         if data.get("code") == 429 or "rate limit" in str(data.get("message", "")).lower():
             logger.warning(f"Rate limited fetching {ticker}, waiting 60s and retrying once")
             time.sleep(60)
@@ -72,11 +84,15 @@ class PriceClient:
         df["datetime"] = pd.to_datetime(df["datetime"])
         df = df.set_index("datetime").sort_index()
 
-        # Twelve Data returns strings — convert to numeric types
         for col in ["open", "high", "low", "close", "volume"]:
             df[col] = pd.to_numeric(df[col])
 
         df.columns = [c.capitalize() for c in df.columns]
+
+        cache_records = df.reset_index().copy()
+        cache_records["datetime"] = cache_records["datetime"].astype(str)
+        cache_file.write_text(json.dumps(cache_records.to_dict(orient="records")))
+
         return df
 
     def get_latest_price(self, ticker: str) -> float | None:

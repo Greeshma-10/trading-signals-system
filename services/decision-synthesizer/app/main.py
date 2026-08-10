@@ -21,9 +21,9 @@ synthesizer = DecisionSynthesizer()
 def decide(ticker: str, company_name: str) -> dict:
     ticker = ticker.upper()
 
-    technical_resp = requests.get(f"{TECHNICAL_URL}/analyze/{ticker}")
-    ml_resp = requests.get(f"{ML_URL}/predict/{ticker}")
-    sentiment_resp = requests.get(f"{SENTIMENT_URL}/analyze/{ticker}", params={"company_name": company_name})
+    technical_resp = requests.get(f"{TECHNICAL_URL}/analyze/{ticker}", timeout=90)
+    ml_resp = requests.get(f"{ML_URL}/predict/{ticker}", timeout=90)
+    sentiment_resp = requests.get(f"{SENTIMENT_URL}/analyze/{ticker}", params={"company_name": company_name}, timeout=90)
 
     for resp, name in [(technical_resp, "technical"), (ml_resp, "ml"), (sentiment_resp, "sentiment")]:
         if resp.status_code != 200:
