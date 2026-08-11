@@ -217,3 +217,5 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 services/paper-trading-sim/sentinel_portfolio.db
+services/scheduler/daily_run_logs.jsonl
+services/data-ingestion/price_cache/
